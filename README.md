@@ -1,4 +1,4 @@
-# RobotVirtual — Does Monitor Pinning Limit Virtual Thread Scalability?
+# RobotVirtual - Does Monitor Pinning Limit Virtual Thread Scalability?
 
 Study for *Programação Paralela e Concorrente* (MEI, FCUL, 2026/27): a headless simulator of LEGO EV3 robots
 used to measure how monitor pinning affects Java virtual threads on **JDK 21** and **JDK 25**.
