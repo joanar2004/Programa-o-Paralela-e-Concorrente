@@ -50,7 +50,7 @@ public class RobotEV3 {
                 + (dados.getNomeRobot() != null && !dados.getNomeRobot().isEmpty() ? dados.getNomeRobot()
                         : "Nome não definido"));
         
-        this.random = new Random();
+        this.random = new Random(dados.getSeed()); // Inicializa o gerador de números aleatórios com a semente definida
     }
 
 
@@ -89,11 +89,15 @@ public class RobotEV3 {
      * @param nomeRobot (String): Nome identificador do robô.
      * @return boolean: Retorna true se a ligação foi estabelecida com sucesso.
      */
-    public synchronized boolean OpenEV3(String nomeRobot) {
-        String dadosRobot = dados.getNomeRobot();
-        dados.enviarParaConsola(
-                ">>> RobotEV3: Passou por OpenEV3. Verificação de nome: " + nomeRobot + " | " + dadosRobot);
-        return robot.OpenEV3(dadosRobot);
+    public boolean OpenEV3(String nomeRobot) {
+        final boolean[] resultado = new boolean[1];
+        executarComBloqueio(() -> {
+            String dadosRobot = dados.getNomeRobot();
+            dados.enviarParaConsola(
+                    ">>> RobotEV3: Passou por OpenEV3. Verificação de nome: " + nomeRobot + " | " + dadosRobot);
+            resultado[0] = robot.OpenEV3(dadosRobot);
+        });
+        return resultado[0];
     }
 
     /**
@@ -101,10 +105,12 @@ public class RobotEV3 {
      * 
      * @param distancia (int): Distância em centímetros a percorrer.
      */
-    public synchronized void Reta(int distancia) {
-        robot.Reta(distancia);
-        dados.enviarParaConsola(">>> RobotEV3: Movimento de reta " + (distancia > 0 ? "para frente" : "para trás")
-                + " com " + Math.abs(distancia) + " cm.");
+    public void Reta(int distancia) {
+        executarComBloqueio(() -> {
+            robot.Reta(distancia);
+            dados.enviarParaConsola(">>> RobotEV3: Movimento de reta " + (distancia > 0 ? "para frente" : "para trás")
+                    + " com " + Math.abs(distancia) + " cm.");
+        });
     }
 
     /**
@@ -113,10 +119,12 @@ public class RobotEV3 {
      * @param raio   (float): Raio da curva em centímetros.
      * @param angulo (int): Ângulo da curva em graus.
      */
-    public synchronized void CurvarEsquerda(float raio, int angulo) {
-        robot.CurvarEsquerda(raio, angulo);
-        dados.enviarParaConsola(
-                ">>> RobotEV3: Curva para Esquerda com " + raio + " de raio" + " e " + angulo + " de ângulo.");
+    public void CurvarEsquerda(float raio, int angulo) {
+        executarComBloqueio(() -> {
+            robot.CurvarEsquerda(raio, angulo);
+            dados.enviarParaConsola(
+                    ">>> RobotEV3: Curva para Esquerda com " + raio + " de raio" + " e " + angulo + " de ângulo.");
+        });
     }
 
     /**
@@ -125,10 +133,12 @@ public class RobotEV3 {
      * @param raio   (float): Raio da curva em centímetros.
      * @param angulo (int): Ângulo da curva em graus.
      */
-    public synchronized void CurvarDireita(float raio, int angulo) {
-        robot.CurvarDireita(raio, angulo);
-        dados.enviarParaConsola(
-                ">>> RobotEV3: Curva para Direita com " + raio + " de raio" + " e " + angulo + " de ângulo.");
+    public void CurvarDireita(float raio, int angulo) {
+        executarComBloqueio(() -> {
+            robot.CurvarDireita(raio, angulo);
+            dados.enviarParaConsola(
+                    ">>> RobotEV3: Curva para Direita com " + raio + " de raio" + " e " + angulo + " de ângulo.");
+        });
     }
 
     /**
@@ -137,9 +147,13 @@ public class RobotEV3 {
      * @param port (int): Número da porta do sensor.
      * @return int: Retorna 1 se ativado, 0 caso contrário.
      */
-    public synchronized int SensorToque(int port) {
-        dados.enviarParaConsola(">>> RobotEV3: Sensor de toque ativado com porta " + port + ".\n");
-        return robot.SensorToque(port);
+    public int SensorToque(int port) {
+        final int[] resultado = new int[1];
+        executarComBloqueio(() -> {
+            dados.enviarParaConsola(">>> RobotEV3: Sensor de toque ativado com porta " + port + ".\n");
+            resultado[0] = robot.SensorToque(port);
+        });
+        return resultado[0];
     }
 
     /**
@@ -149,23 +163,27 @@ public class RobotEV3 {
      * @param port (int): Número da porta do sensor de ultrassons.
      * @return float: Distância em centímetros ou -1 em caso de erro.
      */
-    public synchronized float SensorUS(int port) {
-        try {
-            float leituraSensorUS = robot.SensorUS(port);
-            if (leituraSensorUS < 0) {
-                throw new RuntimeException(">>> RobotEV3 - Leitura inválida do sensor de ultrassom.");
+    public float SensorUS(int port) {
+        final float[] resultado = new float[1];
+        executarComBloqueio(() -> {
+            try {
+                float leituraSensorUS = robot.SensorUS(port);
+                if (leituraSensorUS < 0) {
+                    throw new RuntimeException(">>> RobotEV3 - Leitura inválida do sensor de ultrassom.");
+                }
+                dados.enviarParaConsola(">>> RobotEV3 - Leitura do sensor de ultrassom: " + leituraSensorUS);
+                resultado[0] = leituraSensorUS;
+            } catch (IllegalArgumentException e) {
+                System.err.println(">>> RobotEV3 - Erro de argumento inválido no SensorUS: " + e.getMessage());
+                dados.enviarParaConsola(">>> RobotEV3 - ERRO: Porta do sensor inválida.");
+                resultado[0] = -1;
+            } catch (Exception e) {
+                System.err.println(">>> RobotEV3 - Erro ao ler o sensor de ultrassom: " + e.getMessage());
+                dados.enviarParaConsola(">>> RobotEV3 - ERRO: Falha ao ler o sensor de ultrassom.");
+                resultado[0] = -1;
             }
-            dados.enviarParaConsola(">>> RobotEV3 - Leitura do sensor de ultrassom: " + leituraSensorUS);
-            return leituraSensorUS;
-        } catch (IllegalArgumentException e) {
-            System.err.println(">>> RobotEV3 - Erro de argumento inválido no SensorUS: " + e.getMessage());
-            dados.enviarParaConsola(">>> RobotEV3 - ERRO: Porta do sensor inválida.");
-            return -1;
-        } catch (Exception e) {
-            System.err.println(">>> RobotEV3 - Erro ao ler o sensor de ultrassom: " + e.getMessage());
-            dados.enviarParaConsola(">>> RobotEV3 - ERRO: Falha ao ler o sensor de ultrassom.");
-            return -1;
-        }
+        });
+        return resultado[0];
     }
 
     /**
@@ -173,25 +191,31 @@ public class RobotEV3 {
      * 
      * @param sincrono (boolean): Define se a paragem deve ser síncrona ou assíncrona.
      */
-    public synchronized void Parar(boolean sincrono) {
-        robot.Parar(sincrono);
-        dados.enviarParaConsola(">>> RobotEV3: Robot parado.");
+    public void Parar(boolean sincrono) {
+        executarComBloqueio(() -> {
+            robot.Parar(sincrono);
+            dados.enviarParaConsola(">>> RobotEV3: Robot parado.");
+        });
     }
 
     /**
      * Fecha a comunicação com o robô simulado de forma sincronizada.
      */
-    public synchronized void CloseEV3() {
-        robot.CloseEV3();
-        dados.enviarParaConsola(">>> RobotEV3: CloseEV3");
+    public void CloseEV3() {
+        executarComBloqueio(() -> {
+            robot.CloseEV3();
+            dados.enviarParaConsola(">>> RobotEV3: CloseEV3");
+        });
     }
 
     /**
      * Encerra as operações do robô de forma sincronizada e controlada.
      */
-    public synchronized void Terminar() {
-        robot.Terminar();
-        dados.enviarParaConsola(">>> RobotEV3: Terminado");
+    public void Terminar() {
+        executarComBloqueio(() -> {
+            robot.Terminar();
+            dados.enviarParaConsola(">>> RobotEV3: Terminado");
+        });
     }
 
     /**
@@ -211,40 +235,39 @@ public class RobotEV3 {
      * Comportamento autónomo "Vaguear": escolhe aleatoriamente se o robô avança 
      * em linha reta ou efetua uma curva (à direita ou à esquerda). Método sincronizado.
      */
-    public synchronized void metodoVaguear() {
-        dados.enviarParaConsola(">>> RobotEV3 - metodoVaguear: ENTROU");
+    public void metodoVaguear() {
+        executarComBloqueio(() -> {
+            dados.enviarParaConsola(">>> RobotEV3 - metodoVaguear: ENTROU");
 
-        int movimento = random.nextInt(3); // 0 = Frente, 1 = Direita, 2 = Esquerda
+            int movimento = random.nextInt(3); // 0 = Frente, 1 = Direita, 2 = Esquerda
 
-        int distancia;
-        int raio;
-        int angulo;
+            int distancia;
+            int raio;
+            int angulo;
 
-        switch (movimento) {
-        case FRENTE:
-            distancia = random.nextInt(41) + 10; // Distância aleatória entre 10 e 50 cm
-            robot.Reta(distancia);
-            dados.enviarParaConsola(
-                    ">>> RobotEV3 - metodoVaguear: PARA A FRENTE com " + distancia + " cm de distancia");
-            System.out.println("VAGUEAR: RETA");
-            break;
-        case CURVAR_DIREITA:
-            raio = random.nextInt(36) + 15;     // Raio entre 15 e 50 cm
-            angulo = random.nextInt(161) + 20;  // Ângulo entre 20 e 180 graus
-            robot.CurvarDireita(raio, angulo);
-            dados.enviarParaConsola(">>> RobotEV3 - metodoVaguear: CURVAR para DIREITA com " + raio + " cm de raio e "
-                    + angulo + " de ângulo.");
-            System.out.println("VAGUEAR: CURVA DIREITA");
-            break;
-        case CURVAR_ESQUERDA:
-            raio = random.nextInt(36) + 15;     // Raio entre 15 e 50 cm
-            angulo = random.nextInt(161) + 20;  // Ângulo entre 20 e 180 graus
-            robot.CurvarEsquerda(raio, angulo);
-            dados.enviarParaConsola(">>> RobotEV3 - metodoVaguear: CURVAR para ESQUERDA com " + raio + " cm de raio e "
-                    + angulo + " de ângulo.");
-            System.out.println("VAGUEAR: CURVA ESQUERDA");
-            break;
-        }
+            switch (movimento) {
+            case FRENTE:
+                distancia = random.nextInt(41) + 10; // Distância aleatória entre 10 e 50 cm
+                robot.Reta(distancia);
+                dados.enviarParaConsola(
+                        ">>> RobotEV3 - metodoVaguear: PARA A FRENTE com " + distancia + " cm de distancia");
+                break;
+            case CURVAR_DIREITA:
+                raio = random.nextInt(36) + 15;    // Raio entre 15 e 50 cm
+                angulo = random.nextInt(161) + 20;  // Ângulo entre 20 e 180 graus
+                robot.CurvarDireita(raio, angulo);
+                dados.enviarParaConsola(">>> RobotEV3 - metodoVaguear: CURVAR para DIREITA com " + raio + " cm de raio e "
+                        + angulo + " de ângulo.");
+                break;
+            case CURVAR_ESQUERDA:
+                raio = random.nextInt(36) + 15;    // Raio entre 15 e 50 cm
+                angulo = random.nextInt(161) + 20;  // Ângulo entre 20 e 180 graus
+                robot.CurvarEsquerda(raio, angulo);
+                dados.enviarParaConsola(">>> RobotEV3 - metodoVaguear: CURVAR para ESQUERDA com " + raio + " cm de raio e "
+                        + angulo + " de ângulo.");
+                break;
+            }
+        });
     }
 
     /**
@@ -253,38 +276,38 @@ public class RobotEV3 {
      * 
      * @return boolean: Retorna true se executou a manobra de evasão, false caso contrário.
      */
-    public synchronized boolean metodoEvitar() {
-        if (verificarsensorToque()) {
-            dados.enviarParaConsola(">>> RobotEV3 - metodoEvitar: ENTROU. Obstáculo detectado!");
-            System.out.println("EVITAR: Obstáculo detectado!");
-            robot.Parar(true);
-
-            // Recua 15 cm
-            robot.Reta(-15);
-            dados.enviarParaConsola(">>> RobotEV3 - metodoEvitar: RETA PARA TRAS ");
-            System.out.println("EVITAR: RETA PARA TRAZ ");
-            dormir(750);
-            
-            // Faz curva à esquerda de 90 graus
-            robot.CurvarEsquerda(0, 90);
-            dados.enviarParaConsola(">>> RobotEV3 - metodoEvitar: CURVA ESQUERDA");
-            System.out.println("EVITAR: CURVA ESQUERDA");
-            dormir(1000);
-            
-            dados.enviarParaConsola(">>> RobotEV3 - metodoEvitar: ACABOU MOVIMENTO");
-            System.out.println("EVITAR: ACABOU MOVIMENTO");
-            robot.Parar(false);
-
-            // Se o comportamento Vaguear não estiver ativo, para completamente o robô
-            if (!dados.getVaguear()) {
+    public boolean metodoEvitar() {
+        final boolean[] resultado = new boolean[1];
+        executarComBloqueio(() -> {
+            if (verificarsensorToque()) {
+                dados.enviarParaConsola(">>> RobotEV3 - metodoEvitar: ENTROU. Obstáculo detectado!");
                 robot.Parar(true);
-                dados.enviarParaConsola(">>> RobotEV3 - metodoEvitar: PARAR POIS O VAGUEAR NÃO ESTA ATIVO");
-                System.out.println("EVITAR: PARAR POIS VAGUEAR NAO ESTA ATIVO");
+
+                // Recua 15 cm
+                robot.Reta(-15);
+                dados.enviarParaConsola(">>> RobotEV3 - metodoEvitar: RETA PARA TRAS ");
+                dormir(750);
+                
+                // Faz curva à esquerda de 90 graus
+                robot.CurvarEsquerda(0, 90);
+                dados.enviarParaConsola(">>> RobotEV3 - metodoEvitar: CURVA ESQUERDA");
                 dormir(1000);
+                
+                dados.enviarParaConsola(">>> RobotEV3 - metodoEvitar: ACABOU MOVIMENTO");
+                robot.Parar(false);
+
+                // Se o comportamento Vaguear não estiver ativo, para completamente o robô
+                if (!dados.getVaguear()) {
+                    robot.Parar(true);
+                    dados.enviarParaConsola(">>> RobotEV3 - metodoEvitar: PARAR POIS O VAGUEAR NÃO ESTA ATIVO");
+                    dormir(1000);
+                }
+                resultado[0] = true;
+            } else {
+                resultado[0] = false;
             }
-            return true;
-        }
-        return false;
+        });
+        return resultado[0];
     }
 
     /**
@@ -293,48 +316,46 @@ public class RobotEV3 {
      * 
      * @return boolean: Retorna true se executou a fuga, false caso contrário.
      */
-    public synchronized boolean metodoFugir() {
-        if (verificarsensorUV()) {
-            dados.enviarParaConsola(">>> RobotEV3 - metodoFugir: Inimigo detetado!");
-            System.out.println("FUGIR: Inimigo detetado!");
+    public boolean metodoFugir() {
+        final boolean[] resultado = new boolean[1];
+        executarComBloqueio(() -> {
+            if (verificarsensorUV()) {
+                dados.enviarParaConsola(">>> RobotEV3 - metodoFugir: Inimigo detetado!");
 
-            // Escolhe aleatoriamente a direção inicial da fuga (Direita ou Esquerda)
-            int curva = random.nextInt(2); // 0 = Direita | 1 = Esquerda
+                // Escolhe aleatoriamente a direção inicial da fuga (Direita ou Esquerda)
+                int curva = random.nextInt(2); // 0 = Direita | 1 = Esquerda
 
-            if (curva == DIREITA) {
-                robot.CurvarDireita(20, 90);
-                dados.enviarParaConsola(">>> RobotEV3 - metodoFugir: 1 DIREITA");
-                System.out.println("FUGIR: 1 DIREITA");
+                if (curva == DIREITA) {
+                    robot.CurvarDireita(20, 90);
+                    dados.enviarParaConsola(">>> RobotEV3 - metodoFugir: 1 DIREITA");
+                } else {
+                    robot.CurvarEsquerda(20, 90);
+                    dados.enviarParaConsola(">>> RobotEV3 - metodoFugir: 1 ESQUERDA");
+                }
+
+                dormir(1750);
+
+                // Avança 20 cm em linha reta
+                robot.Reta(20);
+                dados.enviarParaConsola(">>> RobotEV3 - metodoFugir: MEIO RETA");
+                dormir(1000);
+
+                // Executa a curva compensatória no sentido oposto
+                if (curva == DIREITA) {
+                    robot.CurvarEsquerda(20, 90);
+                    dados.enviarParaConsola(">>> RobotEV3 - metodoFugir: 2 ESQUERDA");
+                } else {
+                    robot.CurvarDireita(20, 90);
+                    dados.enviarParaConsola(">>> RobotEV3 - metodoFugir: 2 DIREITA");
+                }
+                dormir(1750);
+                robot.Parar(true);
+                resultado[0] = true;
             } else {
-                robot.CurvarEsquerda(20, 90);
-                dados.enviarParaConsola(">>> RobotEV3 - metodoFugir: 1 ESQUERDA");
-                System.out.println("FUGIR: 1 ESQUERDA");
+                resultado[0] = false;
             }
-
-            dormir(1750);
-
-            // Avança 20 cm em linha reta
-            robot.Reta(20);
-            dados.enviarParaConsola(">>> RobotEV3 - metodoFugir: MEIO RETA");
-            System.out.println("FUGIR: MEIO RETA");
-            dormir(1000);
-
-            // Executa a curva compensatória no sentido oposto
-            if (curva == DIREITA) {
-                robot.CurvarEsquerda(20, 90);
-                dados.enviarParaConsola(">>> RobotEV3 - metodoFugir: 2 ESQUERDA");
-                System.out.println("FUGIR: 2 ESQUERDA");
-            } else {
-                robot.CurvarDireita(20, 90);
-                dados.enviarParaConsola(">>> RobotEV3 - metodoFugir: 2 DIREITA");
-                System.out.println("FUGIR: 2 DIREITA");
-            }
-            dormir(1750);
-            System.out.println("FUGIR: ACABOU MOVIMENTO");
-            robot.Parar(true);
-            return true;
-        }
-        return false;
+        });
+        return resultado[0];
     }
 
     /**
@@ -355,13 +376,18 @@ public class RobotEV3 {
      * 
      * @return boolean: true se o sensor foi acionado (valor 1), false caso contrário.
      */
-    public synchronized boolean verificarsensorToque() {
-        int leituraSensor = robot.SensorToque(S_1);
-        if (leituraSensor == 1) {
-            dados.enviarParaConsola("EVITAR: Obstáculo detectado!");
-            return true;
-        }
-        return false;
+    public boolean verificarsensorToque() {
+        final boolean[] resultado = new boolean[1];
+        executarComBloqueio(() -> {
+            int leituraSensor = robot.SensorToque(S_1);
+            if (leituraSensor == 1) {
+                dados.enviarParaConsola("EVITAR: Obstáculo detectado!");
+                resultado[0] = true;
+            } else {
+                resultado[0] = false;
+            }
+        });
+        return resultado[0];
     }
 
     /**
@@ -369,12 +395,17 @@ public class RobotEV3 {
      * 
      * @return boolean: true se a distância medida for inferior a 50 cm, false caso contrário.
      */
-    public synchronized boolean verificarsensorUV() {
-        float distancia = robot.SensorUS(S_2);
-        if (distancia < 50) {
-            dados.enviarParaConsola("FUGIR: Inimigo detectado!");
-            return true;
-        }
-        return false;
+    public boolean verificarsensorUV() {
+        final boolean[] resultado = new boolean[1];
+        executarComBloqueio(() -> {
+            float distancia = robot.SensorUS(S_2);
+            if (distancia < 50) {
+                dados.enviarParaConsola("FUGIR: Inimigo detectado!");
+                resultado[0] = true;
+            } else {
+                resultado[0] = false;
+            }
+        });
+        return resultado[0];
     }
 }

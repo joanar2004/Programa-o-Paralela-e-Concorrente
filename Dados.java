@@ -27,7 +27,8 @@ public class Dados {
 
 
     private boolean reentrantLock = false; // // false = synchronized, true = ReentrantLock
-
+    // Semente para geração de números aleatórios para simulações consistentes
+    private long seed = 42;
 
 
     /**
@@ -207,4 +208,24 @@ public class Dados {
     public void setUseReentrantLock(boolean reentrantLock) {
         this.reentrantLock = reentrantLock;
     }
+
+
+    /**
+     * Retorna a semente usada pelos geradores aleatórios deste robot
+     */
+    public long getSeed() {
+        return seed;
+    }
+
+
+    /**
+     * Define a semente dos geradores aleatórios deste robo. Com a mesma semente, 
+     * o robo faz sempre os mesmos movimentos e lê os mesmos valores dos sensores.
+     * 
+     * @param seed (long): Semente a usar
+     */
+    public void setSeed(long seed) {
+        this.seed = seed;
+    }
+    
 }

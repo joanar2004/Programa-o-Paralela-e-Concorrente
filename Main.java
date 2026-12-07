@@ -1,110 +1,205 @@
-import java.util.ArrayList;
+import java.lang.management.ManagementFactory;
+import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.Scanner;
 
 /**
- * Ficheiro Mian.java
- * 
+ * Ficheiro Main.java
+ *
  * Descrição:
- * Serve para testes e medição do desempenho para o estudo comparativo de concorrência.
- * Permite simular múltiplos robôs a correr em simulatâneo com Threads Virtuais (JDK 21+)
- * medindo a escalabilidade e permitindo detetar 'thread pinning' via JFR.
+ * Ponto de entrada do estudo comparativo de concorrência. Lê a configuração,
+ * corre a simulação (Simulacao) e grava o resultado (ResultadoCsv).
+ *
+ * Dois modos de utilização:
+ *  - SEM argumentos  -> menu interativo (usado pelo run.cmd). Resultado em resultados/manual.csv
+ *  - COM argumentos  -> modo automático (usado pelo experiencias.cmd), sem perguntas. Exemplo:
+ *      java -cp target\classes Main --robos=1000 --iteracoes=1 --threads=virtual --lock=sync
+ *           --rep=3 --csv=resultados\experiencias.csv
  */
-
-
 public class Main {
 
-    // Parâmetros de configuração
-    private static final int NUM_ROBOS = 100;
+    public static void main(String[] args) {
+        Simulacao.Config cfg = (args.length == 0) ? lerConfigInterativa() : lerConfigArgumentos(args);
 
-    // Número de iterações de movimentos que cada robô vai usar no teste
-    private static final int ITERACOES_POR_ROBO = 5;
+        imprimirParametros(cfg);
 
-    /**
-     * ESTRATÉGIA DE BLOQUEIO:
-     * true -> Usa ReeentrantLock (evita pinning nas Threads Vistuais)
-     * false -> Usa synchronized (provoca pinning nas Threads Virtuais no JDK 21)
-     */
-    private static final boolean USAR_REENTRANT_LOCK = true;
+        if (cfg.warmup()) {
+            Simulacao.aquecer(cfg);
+        }
 
-    /**
-     * ESTRATÉGIA DE THREADS:
-     * true -> Usa Virtual Threads (uma thread por robô)
-     * false -> Usa uma Thread Pool fixa de Platform Treads (threads do SO)
-     */
-    private static final boolean USAR_VIRTUAL_THREADS = true;
-
-
-    private static void main (String[] args){
         System.out.println("=== INÍCIO DO SIMULADOR EV3 ===");
-        System.out.println("Número de robôs em simultâneo: " + NUM_ROBOS);
-        System.out.println("Estratégia de Lock: " + (USAR_REENTRANT_LOCK ? "ReentrantLock" : "synchronized"));
-        System.out.println("Tipo de Threads: " + (USAR_VIRTUAL_THREADS ? "Virtual Threads" : "Platform Threads")); 
+        Simulacao.Resultado r = Simulacao.medir(cfg);
+
+        imprimirResultados(r);
+        ResultadoCsv.guardar(cfg, r);
+    }
+
+    // ==========================================================
+    // IMPRESSÃO
+    // ==========================================================
+
+    private static void imprimirParametros(Simulacao.Config cfg) {
+        // ==========================================================
+        // OPÇÕES DEFINIDAS NO run.cmd (passadas à JVM antes do Main arrancar)
+        // ==========================================================
+        // [run.cmd] "Gravar JFR? (s/n)" -> -XX:StartFlightRecording=...
+        List<String> argsJvm = ManagementFactory.getRuntimeMXBean().getInputArguments();
+        boolean jfrAtivo = argsJvm.stream().anyMatch(a -> a.startsWith("-XX:StartFlightRecording"));
+        // [run.cmd] "Mostrar pinning na consola? (s/n)" -> -Djdk.tracePinnedThreads=short (só JDK 21)
+        String tracePinning = System.getProperty("jdk.tracePinnedThreads");
+
+        System.out.println();
+        System.out.println("=== PARÂMETROS ESCOLHIDOS ===");
+        // [run.cmd] "Escolha a versao do JDK" -> define qual java.exe corre este programa
+        System.out.println("Versão do Java:          " + System.getProperty("java.version"));
+        System.out.println("Java home:               " + System.getProperty("java.home"));
+        System.out.println("Número de robôs:         " + cfg.numRobos());
+        System.out.println("Iterações por robô:      " + cfg.iteracoesPorRobo());
+        System.out.println("Tipo de threads:         " + (cfg.usarVirtualThreads()
+                ? "Threads virtuais"
+                : "Threads de plataforma (pool fixa de " + Simulacao.tamanhoPool() + ")"));
+        System.out.println("Mecanismo de bloqueio:   " + (cfg.usarReentrantLock() ? "ReentrantLock" : "synchronized"));
+        System.out.println("Semente:                 " + cfg.semente());
+        System.out.println("Warm-up:                 " + (cfg.warmup() ? "sim" : "não"));
+        System.out.println("Repetição:               " + cfg.rep());
+        System.out.println("Cores disponíveis:       " + Runtime.getRuntime().availableProcessors());
+        System.out.println("Gravação JFR (ficheiro): " + (jfrAtivo ? "sim" : "não"));
+        System.out.println("Pinning na consola:      " + (tracePinning != null ? "sim (" + tracePinning + ")" : "não"));
         System.out.println("-------------------------------------");
+    }
 
-        // 1. Seleção do Executor de Threads
-        ExecutorService executor;
-        if(USAR_VIRTUAL_THREADS) {
-            // Criar um executor que lança um nova Virtual Thread por cada tarefa;
-            executor = Executors.newVirtualThreadPerTaskExecutor();
-        } else {
-            // Criar uma pool fixa com um número limitado de threads físicas do sistema operativo
-            int numCores = Runtime.getRuntime().availableProcessors();
-            executor = Executors.newFixedThreadPool(numCores * 2);
-        }
+    private static void imprimirResultados(Simulacao.Resultado r) {
+        System.out.println("-------------------------------------");
+        System.out.println(r.falhas() == 0 ? "=== TESTE CONCLUÍDO COM SUCESSO ==="
+                : "=== TESTE CONCLUÍDO COM " + r.falhas() + " FALHAS ===");
+        System.out.printf("Tempo total de execução: %.3f segundos%n", r.tempoSegundos());
+        System.out.printf("Throughput estimado:     %.2f robôs/segundo%n", r.throughput());
+        System.out.printf("Latência por robô (ms):  p50=%.0f  p95=%.0f  p99=%.0f  máx=%.0f%n",
+                r.latP50(), r.latP95(), r.latP99(), r.latMax());
+        System.out.printf("Pico de heap:            %.1f MB%n", r.heapPicoMb());
+        System.out.println("Pico de threads de plataforma: " + r.threadsPlataformaPico());
+        System.out.println("Eventos de pinning (JFR):      " + r.eventosPinning());
+    }
 
-        List<Future<?>> tarefas = new ArrayList<>();
-        long tempoInicio = System.nanoTime();
+    // ==========================================================
+    // CONFIGURAÇÃO: MODO AUTOMÁTICO (argumentos, usado pelo experiencias.cmd)
+    // ==========================================================
 
+    private static Simulacao.Config lerConfigArgumentos(String[] args) {
+        int robos = 100, iteracoes = 1, rep = 0;
+        boolean virtual = true, reentrant = false, warmup = true;
+        long semente = 42;
+        Path csv = Path.of("resultados", "experiencias.csv");
 
-
-        // 2. Criação e submissão dos robôs para a Thread Pool / Virtual Threads
-        for (int i = 1; i <= NUM_ROBOS; i++) {
-            final int roboId = i;
-
-            // Submete a simulaçáo do robô como uma tarefa assíncrona
-            Future<?> tarefa = executor.submit(() -> {
-
-                // Instancia o objeto Dados com a configuração de lock escolhida
-                Dados dados = new Dados();
-                dados.setNomeRobot("EV3_Robo_" + roboId);
-                dados.setUseReentrantLock(USAR_REENTRANT_LOCK);
-
-                // Cria o robô com a configuração de bloqueio
-                RobotEV3 robot = new RobotEV3(dados);
-
-                // Simulação da rotina de trabalho do robô (Vaguear / Evitar / Fugir)
-                for (int inter = 0; inter < ITERACOES_POR_ROBO; inter++) {
-                    robot.metodoVaguear();
-                    robot.metodoEvitar();
-                    robot.metodoFugir();
-                }
-            });
-
-            tarefas.add(tarefa);
-        }
-
-        // 3. Aguardar por todos os robôs terminarem as suas tarefas
-        for (Future<?> tarefa : tarefas) {
-            try {
-                tarefa.get(); // Bloqueia a thread principal do Main até a tarefa concluir
-            } catch (Exception e) {
-                System.err.println("Erro na execução de uma thread de robô: " + e.getMessage());
+        for (String arg : args) {
+            String[] kv = arg.replaceFirst("^--", "").split("=", 2);
+            if (kv.length != 2) {
+                erroArgumentos("Argumento inválido: " + arg);
+            }
+            String v = kv[1];
+            switch (kv[0]) {
+            case "robos" -> robos = Integer.parseInt(v);
+            case "iteracoes" -> iteracoes = Integer.parseInt(v);
+            case "threads" -> virtual = escolha(v, "virtual", "platform");
+            case "lock" -> reentrant = escolha(v, "reentrant", "sync");
+            case "semente" -> semente = Long.parseLong(v);
+            case "warmup" -> warmup = escolha(v, "sim", "nao");
+            case "rep" -> rep = Integer.parseInt(v);
+            case "csv" -> csv = Path.of(v);
+            default -> erroArgumentos("Argumento desconhecido: " + kv[0]);
             }
         }
+        if (robos <= 0 || iteracoes <= 0) {
+            erroArgumentos("--robos e --iteracoes têm de ser positivos");
+        }
+        return new Simulacao.Config(robos, iteracoes, virtual, reentrant, semente, warmup, rep, csv);
+    }
 
-        // Encerrar o executor
-        executor.shutdown();
+    /** Devolve true para o valor 'sim', false para o valor 'nao'; erro para outro valor. */
+    private static boolean escolha(String valor, String sim, String nao) {
+        if (valor.equals(sim)) {
+            return true;
+        }
+        if (valor.equals(nao)) {
+            return false;
+        }
+        erroArgumentos("Valor inválido '" + valor + "' (esperado " + sim + " ou " + nao + ")");
+        return false;
+    }
 
-        long tempoFim = System.nanoTime();
-        double tempoTotalSegundos = (tempoFim - tempoInicio) / 1_000_000_000.0;
+    private static void erroArgumentos(String mensagem) {
+        System.err.println(mensagem);
+        System.err.println("Uso: java -cp target\\classes Main --robos=N --iteracoes=N "
+                + "--threads=virtual|platform --lock=sync|reentrant [--semente=42] [--warmup=sim|nao] "
+                + "[--rep=N] [--csv=caminho]");
+        System.exit(2);
+    }
 
-        // 4. Exibir os resultados do teste
-        System.out.println("-------------------------------------");
-        System.out.println("=== TESTE CONCLUÍDO COM SUCESSO ===");
-        System.out.printf("Tempo total de execução: %.3f segundos%n", tempoTotalSegundos);
-        System.out.printf("Throughput estimado: %.2f robôs/segundo\n", (NUM_ROBOS / tempoTotalSegundos));
+    // ==========================================================
+    // CONFIGURAÇÃO: MODO INTERATIVO (menu, usado pelo run.cmd)
+    // ==========================================================
+
+    private static Simulacao.Config lerConfigInterativa() {
+        Scanner scanner = new Scanner(System.in);
+
+        System.out.println("=== CONFIGURAÇÃO DO SIMULADOR ===");
+        int numRobos = lerInteiroPositivo(scanner, "Número de robôs: ");
+        int iteracoesPorRobo = lerInteiroPositivo(scanner, "Iterações por robô: ");
+        boolean usarVirtualThreads = escolherOpcao(
+                scanner,
+                "Tipo de threads",
+                "Threads virtuais",
+                "Threads de plataforma");
+        boolean usarReentrantLock = escolherOpcao(
+                scanner,
+                "Mecanismo de sincronização",
+                "ReentrantLock",
+                "synchronized");
+        boolean warmup = escolherOpcao(
+                scanner,
+                "Fazer warm-up antes de medir (até 100 robôs, resultado descartado)",
+                "Sim",
+                "Não");
+
+        // Execuções manuais: semente 42, guardadas à parte das experiências
+        return new Simulacao.Config(numRobos, iteracoesPorRobo, usarVirtualThreads, usarReentrantLock,
+                42, warmup, 0, Path.of("resultados", "manual.csv"));
+    }
+
+    private static int lerInteiroPositivo(Scanner scanner, String mensagem) {
+        while (true) {
+            System.out.print(mensagem);
+            String resposta = scanner.nextLine().trim();
+            try {
+                int valor = Integer.parseInt(resposta);
+                if (valor > 0) {
+                    return valor;
+                }
+            } catch (NumberFormatException e) {
+                // cai na mensagem abaixo
+            }
+            System.out.println("Introduza um número inteiro positivo.");
+        }
+    }
+
+    private static boolean escolherOpcao(
+            Scanner scanner,
+            String pergunta,
+            String primeiraOpcao,
+            String segundaOpcao) {
+        while (true) {
+            System.out.println(pergunta + ":");
+            System.out.println("1 - " + primeiraOpcao);
+            System.out.println("2 - " + segundaOpcao);
+            System.out.print("Opção: ");
+            String resposta = scanner.nextLine().trim();
+            if ("1".equals(resposta)) {
+                return true;
+            }
+            if ("2".equals(resposta)) {
+                return false;
+            }
+            System.out.println("Opção inválida. Escolha 1 ou 2.");
+        }
     }
 }

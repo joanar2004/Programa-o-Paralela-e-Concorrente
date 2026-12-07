@@ -1,0 +1,17 @@
+# Ficheiros compilados
+target/
+bin/
+*.class
+
+# Execuções manuais (run.cmd): não fazem parte dos resultados
+resultados/manual.csv
+
+# Gravações JFR feitas à mão (podem ser grandes)
+resultados/jdk*.jfr
+
+# Python
+__pycache__/
+.ipynb_checkpoints/
+
+
+.vscode/

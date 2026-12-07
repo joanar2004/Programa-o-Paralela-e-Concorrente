@@ -1,4 +1,5 @@
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.Random;
 
 /**
  * Ficheiro: RobotEV3Simulado.java
@@ -15,6 +16,10 @@ public class RobotEV3Simulado implements IRobotEV3 {
     // Indicador lógico do estado de atividade do robô simulado
     private boolean estaAtivo;
 
+    // Gerador aleatório próprio deste robô (com semente), em vez de Math.random().
+    // Para as leituras dos sensores serem reproduzíveis e não partihadas entre robôs
+    private Random random;
+
     /**
      * Construtor da classe RobotEV3Simulado. 
      * Inicializa os controlos de concorrência e define o robô como ativo por defeito.
@@ -24,6 +29,7 @@ public class RobotEV3Simulado implements IRobotEV3 {
     public RobotEV3Simulado(Dados dados) {
         this.haProcesso = new AtomicBoolean(false);
         this.estaAtivo = true;
+        this.random = new Random(dados.getSeed() * 31 + 7);
     }
 
     // ==========================================
@@ -103,7 +109,7 @@ public class RobotEV3Simulado implements IRobotEV3 {
     @Override
     public int SensorToque(int S_1) {
         if (estaOK()) {
-            double probToque = Math.random();
+            double probToque = random.nextDouble();
             
             // Atribui 10% de probabilidade de simular a deteção de um obstáculo físico
             return probToque < 0.10 ? 1 : 0; 
@@ -121,7 +127,7 @@ public class RobotEV3Simulado implements IRobotEV3 {
     public float SensorUS(int S_2) {
         if (estaOK()) {
             // Gera uma distância aleatória simulada até 255 cm
-            float distancia = (float) (Math.random() * 255);
+            float distancia = (float) (random.nextDouble() * 255);
             return distancia;
         }
         return -1;
