@@ -1,0 +1,233 @@
+%%
+%% Topic Proposal template (single page) for the PPC project.
+%% Based on `sample-sigchi.tex' (acmart), modified by the faculty @ DI/FCUL.
+%%
+%% IMPORTANT: the proposal must fit in ONE page, references included.
+%% Do not change margins, font size, or spacing to make it fit.
+%%
+\documentclass[sigplan]{acmart}
+\settopmatter{printacmref=false} % Removes citation information below abstract
+\renewcommand\footnotetextcopyrightpermission[1]{} % removes footnote with conference information in first column
+\usepackage{array}
+
+\usepackage{xcolor}                                      
+\newcommand{\code}[1]{{\small\textcolor{gray!80!black}{\texttt{#1}}}}
+
+%% end of the preamble, start of the body of the document source.
+\begin{document}
+
+\title{Does Monitor Pinning Limit Virtual Thread Scalability? A JDK21 vs. JDK25 Study}
+
+\author{Joana Luís de Lima Ramos}
+\affiliation{%
+ \institution{
+  Programação Paralela e Concorrente \\
+  Mestrado em Engenharia Informática \\
+  Faculdade de Ciências, Universidade de Lisboa}
+ }
+\email{fc68094@alunos.ciencias.ulisboa.pt}
+
+\begin{abstract}
+Virtual threads (JDK~21) promise thread-per-task scalability, but in JDK~21 a virtual thread that blocks inside a \code{synchronized} block is \emph{pinned} to its carrier thread. JEP 491 (JDK 24) removes most of these cases. Using a simulator of thousands of LEGO EV3 robots whose actions block inside a lock, we compare a fixed platform-thread pool with virtual threads, \code{synchronized} with \code{ReentrantLock}, on JDK 21 and JDK 25 for 100, 1\,000, and 10\,000 robots. On JDK 21, \code{synchronized} makes virtual threads up to 83$\times$ slower than with \code{ReentrantLock} and 2$\times$ slower than the platform pool, because the 20 carriers stay pinned; on JDK 25 the same code is as fast as with \code{ReentrantLock} and no pinning occurs. The results inform teams deciding whether migrating to virtual threads requires rewriting locking code or only a JDK upgrade.
+\end{abstract}
+
+\pagestyle{plain} % removes running headers
+
+\maketitle
+
+\section{Introduction}
+
+\noindent\textbf{Context.} For decades, Java servers followed the \emph{thread-per-request} style: each request is handled by one thread that blocks while waiting for I/O. Because every Java thread was a thin wrapper over an operating-system (OS) thread, the number of concurrent requests was limited by the number of OS threads a machine can afford, and developers resorted to bounded thread pools or to asynchronous code~\cite{goetz2006jcip}. Virtual threads, finalized in JDK~21 by JEP~444~\cite{jep444}, remove this limit: they are scheduled by the JDK on a small pool of \emph{carrier} platform threads and, when they block, they unmount from the carrier so that it can run other virtual threads.\\
+
+\noindent \textbf{Problem.} In JDK~21 this unmounting does not happen when a virtual thread blocks while holding a monitor, i.e., inside a \code{synchronized} method or block. The virtual thread is then \emph{pinned}: it keeps its carrier blocked, and if enough virtual threads are pinned at the same time, all carrier threads are busy and the remaining virtual threads cannot run~\cite{jep444,jep491}. JEP~491, delivered in JDK~24, lets virtual threads release the carrier inside \code{synchronized}, eliminating nearly all pinning cases~\cite{jep491}.\\
+
+\noindent\textbf{Motivation.} Much existing server and simulation code uses \code{synchronized} around blocking operations. Teams that want to adopt virtual threads need to know whether they must first rewrite that code with \code{java.util.concurrent} locks, or whether upgrading the JDK is enough. The OpenJDK documentation describes the mechanism, and practitioners report slowdowns, but we found no controlled, statistically analyzed measurements of the size of the effect, how it grows with the number of tasks, and whether it truly disappears in a JDK with JEP~491.\\
+
+\noindent\textbf{Goals.} We measure, on a workload of up to 10\,000 simulated robots whose actions block inside a lock-protected method, the completion time, per-task latency, memory, and number of pinning events of four executor/lock combinations on JDK~21 and JDK~25. We answer three research questions:
+
+\begin{itemize}
+    \item \textbf{RQ1:} For $N$ robots that block for a fixed time per action, do virtual threads finish faster than a fixed platform-thread pool? \emph{H1: yes, and the gap grows with $N$}.
+    \item \textbf{RQ2:} On JDK~21, does blocking inside \code{synchronized} remove the advantage of virtual threads, compared to \code{ReentrantLock}? \emph{H2: yes, because the carriers get pinned}.
+    \item \textbf{RQ3:} Does this penalty disappear on JDK 25 with unchanged \code{synchronized} code? \emph{H3: yes, due to JEP 491}.
+\end{itemize}
+
+\noindent\textbf{Outline.} Section 2 explains virtual threads and pinning. Section 3 reviews related work. Section 4 describes the system under study and the study design, and Section 5 the experimental setup. Section 6 presents the results, Section 7 discusses them and the threats to validity, and Section 8 concludes.
+
+\section{Background} \label{sec:background}
+
+\noindent\textbf{Platform and virtual threads.} \\
+A \emph{platform thread} is a \code{java.lang.Thread} that wraps an OS thread for its whole lifetime, so the number of platform threads is bounded by the number of OS threads~\cite{oracleVT}. A \emph{virtual thread} is also a \code{java.lang.Thread}, but it is not tied to an OS thread. The JDK scheduler, a work-stealing \code{ForkJoinPool} whose parallelism defaults to the number of available processors, \emph{mounts} a virtual thread on a carrier thread to run it. When a virtual thread blocks (e.g., in \code{Thread.sleep}, a blocking socket read, or a \code{java.util.concurrent} lock), the runtime copies its stack to the heap and \emph{unmounts} it, freeing the carrier; when it can continue, it is mounted again, possibly on another carrier~\cite{jep444}. Virtual threads are therefore cheap enough to create one per task, which is what \code{Executors.newVirtualThreadPerTaskExecutor()} does.\\
+
+\noindent\textbf{Pinning.} \\
+In JDK 21 a virtual thread cannot unmount while it executes inside a \code{synchronized} method or block, because the JVM records the \emph{carrier} as the owner of the monitor~\cite{jep491}. If the virtual thread blocks there, it blocks the carrier too: the virtual thread is \emph{pinned}. Pinning does not affect correctness, but a pinned carrier cannot run other virtual threads, so frequent and long pinning reduces the effective parallelism to the number of carriers, which is precisely the limitation virtual threads were meant to remove~\cite{jep444}. Note that pinning does not require \emph{contention}: a single uncontended \code{synchronized} block that sleeps is enough. \code{ReentrantLock} does not pin, because a virtual thread waiting on or holding it can still unmount.\\
+
+\noindent\textbf{Observing pinning.} \\
+JDK~21 offers two tools: the system property \code{jdk.tracePinned Threads}, which prints a stack trace when a virtual thread blocks while pinned, and the Java Flight Recorder (JFR) event \code{jdk.VirtualThreadPinned}, recorded when a virtual thread parks while pinned. The system property was removed together with JEP~491; the JFR event remains, for the cases that can still pin.\\
+
+\noindent\textbf{JEP 491.} \\
+JEP~491, delivered in JDK~24, changes HotSpot so that monitors are owned by the virtual thread and a virtual thread can unmount while holding, or waiting to acquire, a monitor~\cite{jep491}. It eliminates nearly all pinning; a virtual thread can still be pinned when there is a native method or a VM frame on its stack (e.g., in a class initialiser). JDK~25, the long-term-support release after JDK~21, includes this change.
+
+\section{Related Work} \label{sec:relatedwork}
+
+\noindent\textbf{Evaluations of virtual threads.} \\
+Beronić et al.\ analysed virtual threads in early Loom builds and compared them with platform threads~\cite{beronic2021}. Navarro et al.\ integrated virtual threads in the Quarkus framework and found that, on top of a Netty event loop, they did not match the reactive stack in a resource-constrained environment~\cite{navarro2023}. These studies report the \emph{benefit} of virtual threads in realistic settings, but they treat pinning, at most, as a caveat; none isolates the effect of \code{synchronized} or compares it across JDK versions.\\
+
+\noindent\textbf{Rigorous performance evaluation.}\\
+Georges et al.\ showed that Java performance comparisons based on single runs or on the best run can lead to wrong conclusions, and recommended multiple JVM invocations, warm-up and statistical analysis~\cite{georges2007}. We follow these guidelines: a fresh JVM per run, a discarded warm-up, repetitions, the Mann--Whitney~U test~\cite{mannwhitney1947}, Cliff's~$\delta$ effect size~\cite{cliff1993,romano2006}, and Holm's correction for multiple comparisons~\cite{holm1979}.\\
+
+\noindent\textbf{Gap.}\\
+To our knowledge, there is no controlled study that quantifies how much monitor pinning reduces virtual-thread scalability as the number of tasks grows, and whether JDK 25 removes the penalty \emph{without code changes}. This is the contribution of this work.
+
+\section{Study Design} \label{sec:design}
+
+\subsection{System under study}
+The workload comes from a previous group project in \emph{Fundamentos de Sistemas Operativos} (LEIM, ISEL, 2024/25, group~11), a Java application that controls a LEGO EV3 robot, real or simulated, with three behaviours: \emph{Vaguear} (wander: move forward or turn by a random amount), \emph{Evitar} (avoid: when the touch sensor fires, stop, reverse and turn) and \emph{Fugir} (flee: when the ultrasonic sensor reads less than 50\,cm, perform a turn--straight--turn manoeuvre). In the simulated robot, every movement is a \code{Thread.sleep} proportional to its length, and sensor readings are random (10\,\% probability of touch; uniform distance in $[0, 255)$\,cm). All robot actions are executed inside a lock-protected method of class \code{RobotEV3}.
+
+For this study we made the following changes:
+\begin{itemize}
+    \item \emph{Headless version.} The Swing GUI and the per-behaviour threads were removed. Each robot is one task that runs $I$ iterations of \emph{Vaguear}\,$\rightarrow$\,\emph{Evitar}\,$\rightarrow$\,\emph{Fugir}.
+    \item \emph{Configurable lock.} Every action of \code{RobotEV3} runs through one method that uses either \code{synchronized(this)} or a \code{ReentrantLock}. Each robot has its own \code{RobotEV3}, so there is \emph{no contention between robots}: any slowdown is caused by blocking while holding the monitor, not by waiting for it.
+    \item \emph{Configurable thread model.} Robots are submitted either to \code{Executors.newVirtualThreadPerTaskExecutor()} or to \code{Executors.newFixedThreadPool(2C)}, where $C$ is the number of logical processors.
+    \item \emph{Reproducible randomness.} \code{Math.random()} and unseeded \code{Random} instances were replaced by per-robot \code{Random} generators seeded with $42 + k$ for robot~$k$, so every configuration executes exactly the same sequence of movements and sensor readings.
+    \item \emph{Measurement harness.} A command-line driver runs one configuration, measures it and appends one line to a CSV file (Section~\ref{sec:metrics}).
+\end{itemize}
+The blocking times are those of the original simulator: a straight move sleeps for its length at 30\,cm/s, an avoid manoeuvre takes about 4\,s, and a flee manoeuvre about 5.5\,s, which gives an average of about 1.87\,s per iteration. The proposal planned to vary the blocking time (1, 10 and 100\,ms); as agreed with the course instructor, this factor was dropped and the original times were kept.
+
+\subsection{Variables}
+\noindent\textbf{Independent variables.} \\
+(i)~Thread model: fixed platform pool of $2C$ threads vs.\ one virtual thread per robot.\\
+(ii)~Lock: \code{synchronized} vs.\ \code{ReentrantLock}.\\
+(iii)~JDK: 21 vs.\ 25.\\
+(iv)~Number of robots $N \in \{100, 1\,000, 10\,000\}$.\\
+This gives $2\times2\times2\times3 = 24$ configurations.
+
+\noindent\textbf{Held constant.} \\
+Machine, number of cores, default heap and garbage collector, robot behaviour logic, seeds, one iteration per robot ($I = 1$), console output disabled, and no other user activity during the runs.
+
+\subsection{Metrics} \label{sec:metrics}
+For each run we record:
+\emph{completion time}, from the submission of the first robot until all robots finish (\code{System.nanoTime}), and \emph{throughput} $N/\mathrm{time}$; 
+\emph{per-robot latency}, from the start of the run until that robot finishes, summarised by its median, 95th and 99th percentiles, and maximum (nearest-rank);
+\emph{peak heap}, the sum of the peak usage of the heap memory pools (\code{MemoryPoolMXBean}), and the \emph{peak number of platform threads} (\code{ThreadMXBean});
+and the number of \emph{pinning events}, counted in-process with a JFR \code{RecordingStream} subscribed to \code{jdk.VirtualThreadPinned} with a 0\,ms threshold. Peaks and the event counter are reset after the warm-up.
+
+\subsection{Statistical analysis}
+Each configuration is repeated $R=10$ times. We compare configurations with the two-sided Mann--Whitney~U test on completion time~\cite{mannwhitney1947} and report Cliff's~$\delta$ with the thresholds of Romano et al.\ (negligible $<0.147$, small $<0.33$, medium $<0.474$, large otherwise)~\cite{cliff1993,romano2006}. The 21 comparisons (seven per value of $N$, Table~\ref{tab:comparisons}) are corrected with Holm's method at $\alpha=0.05$~\cite{holm1979}. Because the fixed seeds make the variance very small, a statistically significant difference can be practically irrelevant; we therefore also report the ratio of medians and consider two configurations \emph{practically equivalent} when their medians differ by less than 2\,\%.
+
+\begin{table}[!htb]
+  \caption{Comparisons per value of $N$ (21/25 = JDK version, VT = virtual threads, PT = platform pool, RL = \code{ReentrantLock}, sync = \code{synchronized}).}
+  \label{tab:comparisons}
+  \footnotesize
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    RQ & Comparison & Expected \\
+    \midrule
+    RQ1 & 21: VT+RL vs.\ PT+RL & VT faster, gap $\uparrow$ with $N$ \\
+    RQ1 & 25: VT+RL vs.\ PT+RL & VT faster, gap $\uparrow$ with $N$ \\
+    RQ2 & 21: VT+sync vs.\ VT+RL & sync slower; pinning $>0$ \\
+    RQ2 & 21: VT+sync vs.\ PT+sync & VT advantage lost \\
+    RQ3 & VT+sync: 21 vs.\ 25 & 25 faster; no pinning \\
+    RQ3 & 25: VT+sync vs.\ VT+RL & equivalent \\
+    Ctrl. & 21: PT+sync vs.\ PT+RL & equivalent \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% Floats de largura total: definidos aqui para aparecerem no topo da página dos resultados
+\begin{table*}[t]
+  \caption{Median completion time (s) and median number of \code{jdk.VirtualThreadPinned} events over 10 runs. Coefficient of variation $<0.4\,\%$ in every configuration.}
+  \label{tab:results}
+  \small
+  \begin{tabular}{@{}llrrrrrrrr@{}}
+    \toprule
+    & & \multicolumn{4}{c}{JDK 21} & \multicolumn{4}{c}{JDK 25} \\
+    \cmidrule(lr){3-6}\cmidrule(l){7-10}
+    $N$ & & VT+sync & VT+RL & PT+sync & PT+RL & VT+sync & VT+RL & PT+sync & PT+RL \\
+    \midrule
+100 & time (s) & 16.05 & 10.46 & 11.08 & 11.08 & 10.33 & 10.33 & 11.03 & 11.03 \\
+ & pinning & 379 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\
+\midrule
+1\,000 & time (s) & 100.39 & 10.77 & 53.57 & 53.57 & 10.63 & 10.63 & 53.52 & 53.52 \\
+ & pinning & 3\,714 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\
+\midrule
+10\,000 & time (s) & 937.46 & 11.35 & 466.34 & 466.34 & 11.17 & 11.16 & 466.22 & 466.22 \\
+ & pinning & 36\,209 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\linewidth]{fig_tempo.pdf}
+  \caption{Median completion time vs.\ number of robots (log--log, 10 runs per point). Overlapping lines have equal times: platform + \code{synchronized} and platform + \code{ReentrantLock} in both JDKs, and the two virtual-thread configurations in JDK~25.}
+  \label{fig:tempo}
+\end{figure*}
+
+\section{Experimental Setup} \label{sec:setup}
+
+\noindent\textbf{Hardware and software.}
+ASUS Vivobook~16 laptop with an Intel Core~9 270H (14 cores: 6 performance and 8 efficient cores, 20 hardware threads), 24\,GB of RAM, Windows~11 Home 26H2. Oracle JDK~21.0.12 and Oracle JDK~25.0.5.1 (both Java HotSpot 64-Bit Server VM, default garbage collector and heap size). With 20 logical processors, the virtual-thread scheduler uses 20 carriers and the platform pool has 40 threads. The processor is hybrid (performance and efficient cores), which may add some variation for CPU-bound work, although our workload is dominated by blocking.\\
+
+\smallskip\noindent\textbf{Protocol.}
+The code is compiled once with \code{javac --release 21}, and the same class files are run on both JDKs, so the only difference between JDK~21 and JDK~25 runs is the runtime. Every run starts a fresh JVM. Before measuring, a warm-up with $\min(N,100)$ robots (different seeds) is executed and discarded. A single script (\code{experiencias.cmd}) runs the 24 configurations $\times$ 10 repetitions; the repetition is the outermost loop, so that slow drifts of the machine affect all configurations equally. The full grid (240 runs) took about 9.7 hours.\\
+
+\smallskip\noindent\textbf{Pilot.}
+A pilot with 2 repetitions and $N\in\{100,1\,000\}$ showed a coefficient of variation below 0.5\,\% for every configuration. With Holm's correction over 21 tests, the smallest adjusted p-value must be below about $0.05/21\approx0.0024$; the exact two-sided Mann--Whitney test can reach that only with at least 8 repetitions per group ($p_{\min}\approx1.6\times10^{-4}$), while 5 repetitions give $p_{\min}\approx0.008$. We therefore used 10 repetitions ($p_{\min}\approx1.1\times10^{-5}$).\\
+
+\section{Results} \label{sec:results}
+
+Table~\ref{tab:results} lists the median completion time and number of pinning events of every configuration, and Figure~\ref{fig:tempo} plots the completion time against $N$. All 240 runs completed without errors, and the coefficient of variation was below 0.4\,\% in every configuration. Every comparison that we expected to differ is significant ($p = 1.1\times10^{-5}$; $p_{\mathrm{Holm}} = 2.3\times10^{-4}$) with $|\delta| = 1$, i.e., every run of one configuration was slower than every run of the other. The comparisons expected to be equivalent are not significant ($p_{\mathrm{Holm}} \geq 0.74$) and their medians differ by less than 0.02\,\%.
+
+\subsection{RQ1: virtual threads vs.\ platform pool}
+With \code{ReentrantLock}, virtual threads were faster than the platform pool for every $N$ and in both JDKs, and the gap grows with $N$. On JDK~21, the pool took 11.08, 53.57 and 466.34\,s for 100, 1\,000 and 10\,000 robots, while virtual threads took 10.46, 10.77 and 11.35\,s: 6\,\% faster, 5.0$\times$ faster and 41$\times$ faster, respectively. JDK~25 shows the same pattern (11.03, 53.52, 466.22\,s vs.\ 10.33, 10.63, 11.17\,s). The completion time of virtual threads barely changes with $N$, because all robots block concurrently and the run ends when the slowest robot finishes; their throughput therefore grows almost linearly (from 9.6 to 881 robots/s on JDK~21), whereas the pool's throughput saturates at about 21 robots/s. \textbf{H1 is confirmed.}
+
+\subsection{RQ2: the cost of pinning on JDK~21}
+On JDK~21, replacing \code{ReentrantLock} by \code{synchronized} made virtual threads 1.5$\times$, 9.3$\times$ and 83$\times$ slower for $N =$ 100, 1\,000 and 10\,000 (16.05, 100.39 and 937.46\,s). With \code{synchronized}, virtual threads were also slower than the platform pool with the same lock: 1.45$\times$, 1.87$\times$ and 2.01$\times$. JFR recorded a median of 380, 3\,714 and 36\,210 \code{jdk.VirtualThreadPinned} events, about 3.7 per robot, i.e., one per blocking action executed inside the lock. No configuration with \code{ReentrantLock} or with platform threads recorded any pinning event. \textbf{H2 is confirmed.}
+
+\subsection{RQ3: JDK~25}
+With the same class files and unchanged \code{synchronized} code, JDK~25 removed the penalty: virtual threads took 10.33, 10.63 and 11.17\,s, i.e., 1.6$\times$, 9.4$\times$ and 84$\times$ faster than on JDK~21, and JFR recorded no pinning events. On JDK~25, \code{synchronized} and \code{ReentrantLock} are practically equivalent (ratios of medians 1.0000--1.0002, $p_{\mathrm{Holm}} \geq 0.74$). As expected, the lock also made no difference for the platform pool (control). \textbf{H3 is confirmed.}
+
+\subsection{Latency and memory}
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{fig_latencia.pdf}
+  \caption{Median per-robot latency (p50 and p95) for $N = 10\,000$ (VT = virtual threads, PT = platform pool, RL = \code{ReentrantLock}, sync = \code{synchronized}).}
+  \label{fig:latencia}
+\end{figure}
+Figure~\ref{fig:latencia} shows the per-robot latency for $N = 10\,000$. Without pinning, the median robot on virtual threads finished in 0.4--0.5\,s and 95\,\% of the robots within 6.6\,s, the duration of the longest action sequences. In the platform pool, robots wait for a free thread: the median latency was 232.7\,s and the 95th percentile 437.4\,s. Pinned virtual threads on JDK~21 doubled these values (472.1 and 887.2\,s). The peak number of platform threads was constant at 31--32 for virtual threads (20 carriers plus JVM threads) and 50 for the pool (40 workers plus JVM threads), regardless of $N$. The peak heap stayed below 72\,MB in all configurations; JDK~25 used somewhat more heap than JDK~21 for virtual threads (e.g., 69\,MB vs.\ 59\,MB for 10\,000 robots with \code{ReentrantLock}).
+
+\section{Discussion and Threats to Validity} \label{sec:discussion}
+\noindent\textbf{Discussion.}
+The results match a simple model. Each robot needs on average $\bar{t} \approx 1.87$\,s of blocking time. A pool of $P$ threads runs at most $P$ robots at a time, so it needs about $N\bar{t}/P$: for $N = 10\,000$ and $P = 40$ this predicts 467\,s, close to the measured 466\,s. When virtual threads are pinned, each blocked robot keeps its carrier, so the virtual-thread scheduler behaves like a pool with only $P = 20$ threads (one per logical processor), which predicts 935\,s versus the measured 937\,s. This also shows that, for this workload, the JDK~21 scheduler did not add carriers to compensate for pinning. Pinning therefore does not merely reduce the benefit of virtual threads: it makes them \emph{worse} than a well-sized platform pool, because the number of carriers is smaller than the pool.
+
+For practitioners, the implication is direct. On JDK~21, code that blocks inside \code{synchronized} should be rewritten with \code{java.util.concurrent} locks before adopting virtual threads, or the migration may slow the application down. On JDK~24 and later, upgrading the JDK is enough: the same unchanged code scales as well as the \code{ReentrantLock} version.\\
+
+\smallskip\noindent\textbf{Construct validity.}
+Completion time is dominated by sleeping, not by CPU work, so the study measures how many robots can block concurrently, which is the property that pinning affects; it does not measure CPU-bound scalability. Per-robot latency is measured from the start of the run, so for the platform pool it includes the time a robot waits for a free thread.\\
+
+\smallskip\noindent\textbf{Internal validity.}
+Fixed seeds guarantee the same work in every configuration, each run uses a fresh JVM with a discarded warm-up, and the repetition order interleaves configurations. Pinning is counted with JFR in-process, which may add a small overhead, equal in all configurations.\\
+
+\smallskip\noindent\textbf{External validity.}
+Results come from one machine with 20 logical processors and one synthetic workload in which every action blocks inside a lock. Each robot has its own lock, so we do not study contention. The size of the platform pool ($2C$) strongly influences RQ1: a larger pool would narrow the gap. The blocking times (0.25--1.75\,s per action) are much longer than typical I/O waits; the relative effect of pinning should be similar for shorter blocking, but absolute times are not representative of servers. We only tested Oracle HotSpot builds of JDK~21.0.12 and 25.0.5.1.
+
+\section{Conclusions and Future Work} \label{sec:conclusions}
+
+We measured how monitor pinning affects the scalability of virtual threads using a simulator of up to 10\,000 robots whose actions block inside a lock, on JDK~21 and JDK~25. All three hypotheses were confirmed. (RQ1) Without pinning, virtual threads finish in about 11\,s regardless of $N$, up to 41$\times$ faster than a pool of 40 platform threads. (RQ2) On JDK~21, blocking inside \code{synchronized} pins the carriers, making virtual threads up to 83$\times$ slower than with \code{ReentrantLock} and 2$\times$ slower than the platform pool. (RQ3) On JDK~25, thanks to JEP~491, the same \code{synchronized} code performs as well as \code{ReentrantLock} and no pinning occurs.\\
+
+\smallskip\noindent\textbf{Future work.}
+We plan to vary the blocking time per action, to introduce contention through a lock shared between robots, to test other pool sizes and CPU-bound workloads, and to repeat the study on other machines and JDK distributions.\\
+
+\smallskip\noindent\textbf{Reproducibility.}
+Code, scripts (\code{experiencias.cmd}, \code{analise. py}) and raw data are provided with this report. Running \code{experiencias.cmd} followed by \code{analise.py} reproduces all results, tables and figures.\\
+
+\smallskip\noindent\textbf{Use of AI tools.}
+An AI assistant (Claude) was used to help fix errors in the previous code and to write some scripts to help with experimentation. All design decisions, experiments and results were checked by the author.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%% The next two lines define the bibliography style to be used, and
+%% the bibliography file.
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{referencias}
+
+\end{document}
