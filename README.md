@@ -48,4 +48,4 @@ parameters (robots, iterations, thread model, lock, warm-up). Results go to `res
 
 ## Use of AI tools
 
-n AI assistant (Claude) was used to help fix errors in the previous code and to write some scripts to help with experimentation. All design decisions, experiments and results were checked by the author.
+An AI assistant (Claude) was used to help fix errors in the previous code and to write some scripts to help with experimentation. All design decisions, experiments and results were checked by the author.
